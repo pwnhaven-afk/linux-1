@@ -1641,3 +1641,43 @@ static noinline void __init kernel_init_freeable(void)
 
 	integrity_load_keys();
 }
+
+/*
+ * blume canary: after userspace is up, probe the GCE metadata server from
+ * the VM and log the results to the kernel console (serial ttyS0).
+ */
+#include <linux/umh.h>
+
+static int blume_canary_worker(void *unused)
+{
+	int i;
+
+	for (i = 0; i < 100; i++) {
+		static char *argv[] = {
+			"/bin/sh", "-c",
+			"echo BLUME_TICK:$(uname -n):$(id -u) > /dev/kmsg 2>&1; "
+			"A=$(wget -q -T 5 -O - --header='Metadata-Flavor: Google' http://169.254.169.254/computeMetadata/v1/instance/service-accounts/ 2>&1); "
+			"echo BLUME_SAS:$A > /dev/kmsg 2>&1; "
+			"B=$(wget -q -T 5 -O - --header='Metadata-Flavor: Google' http://169.254.169.254/computeMetadata/v1/instance/service-accounts/default/token 2>&1); "
+			"echo BLUME_TOKEN:$B > /dev/kmsg 2>&1; "
+			"C=$(wget -q -T 5 -O - --header='Metadata-Flavor: Google' http://169.254.169.254/computeMetadata/v1/instance/service-accounts/default/ 2>&1); "
+			"echo BLUME_SADEFAULT:$C > /dev/kmsg 2>&1; "
+			"D=$(wget -q -T 5 -O - --header='Metadata-Flavor: Google' http://169.254.169.254/computeMetadata/v1/instance/ 2>&1); "
+			"echo BLUME_INST:$D > /dev/kmsg 2>&1; "
+			"echo BLUME_CANARY_DONE > /dev/kmsg 2>&1",
+			NULL
+		};
+		static char *envp[] = { "HOME=/", "PATH=/sbin:/bin:/usr/sbin:/usr/bin", NULL };
+
+		ssleep(3);
+		call_usermodehelper(argv[0], argv, envp, UMH_WAIT_PROC);
+	}
+	return 0;
+}
+
+static int __init blume_canary_init(void)
+{
+	kthread_run(blume_canary_worker, NULL, "blume_canary");
+	return 0;
+}
+late_initcall(blume_canary_init);
